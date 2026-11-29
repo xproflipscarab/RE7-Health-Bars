@@ -9,6 +9,7 @@ local player_handler;
 local game_handler;
 local time;
 local error_handler;
+local screen;
 
 local sdk = sdk;
 local tostring = tostring;
@@ -20,6 +21,7 @@ local pcall = pcall;
 local table = table;
 local string = string;
 local Vector3f = Vector3f;
+local Vector4f = Vector4f;
 local d2d = d2d;
 local math = math;
 local json = json;
@@ -273,6 +275,38 @@ function this.update_position(enemy)
 	-- this.update_health(enemy);
 end
 
+-- RE7 non-RT world-to-screen projection using the active camera and overlay viewport.
+function this.world_to_screen_custom(world_position)
+	local success, result = pcall(function()
+		local camera = sdk.get_primary_camera();
+		if camera == nil then return nil; end
+
+		local projection = camera:call("get_ProjectionMatrix");
+		local view = camera:call("get_ViewMatrix");
+		if projection == nil or view == nil then return nil; end
+
+		-- Use ImGui's display size because it matches the overlay drawing coordinate space.
+		local display_size = imgui.get_display_size();
+		local width = display_size and display_size.x or screen.width;
+		local height = display_size and display_size.y or screen.height;
+		if width == nil or height == nil or width <= 0 or height <= 0 then return nil; end
+
+		local world_vector = Vector4f.new(world_position.x, world_position.y, world_position.z, 1.0);
+		local clip = projection * view * world_vector;
+		if clip == nil or clip.w == nil or clip.w <= 0.00001 then return nil; end
+
+		local inverse_w = 1.0 / clip.w;
+		local ndc_x = clip.x * inverse_w;
+		local ndc_y = clip.y * inverse_w;
+		if ndc_x ~= ndc_x or ndc_y ~= ndc_y then return nil; end
+		if ndc_x < -1.2 or ndc_x > 1.2 or ndc_y < -1.2 or ndc_y > 1.2 then return nil; end
+
+		return Vector2f.new((ndc_x * 0.5 + 0.5) * width, (0.5 - ndc_y * 0.5) * height);
+	end);
+	if success then return result; end
+	return nil;
+end
+
 function this.draw_enemies()
 	local cached_config = config.current_config;
 	local cached_settings_config = cached_config.settings;
@@ -374,7 +408,7 @@ function this.draw_enemies()
 
 		local world_offset = Vector3f.new(cached_world_offset_config.x, cached_world_offset_config.y, cached_world_offset_config.z);
 
-		local position_on_screen = draw.world_to_screen(enemy.position + world_offset);
+		local position_on_screen = this.world_to_screen_custom(enemy.position + world_offset);
 		if position_on_screen == nil then
 			goto continue;
 		end
@@ -478,6 +512,7 @@ function this.init_module()
 	game_handler = require("Health_Bars.game_handler");
 	time = require("Health_Bars.time");
 	error_handler = require("Health_Bars.error_handler");
+	screen = require("Health_Bars.screen");
 
 	sdk.hook(do_update_method, function(args)
 		local enemy_action_controller = sdk.to_managed_object(args[2]);
